@@ -1,0 +1,67 @@
+name: Build macOS 10.15 DMG
+
+# 手动触发；也可 push tag 触发。
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*-catalina'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-macos-catalina:
+    # macos-13 是 Intel runner，能产出 x86_64 切片，配合 MACOSX_DEPLOYMENT_TARGET=10.15
+    # 才能在 Catalina 上运行（arm64 架构本身要求 macOS 11+）
+    runs-on: macos-13
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: 安装前端依赖
+        run: npm ci || npm install
+
+      - name: 前端构建（含 ES2020 降级与兼容审计）
+        run: npm run build
+
+      - name: 兼容审计
+        run: npm run compat:audit
+
+      - name: 打包 dmg（部署目标 10.15）
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '10.15'
+          CFLAGS: '-mmacosx-version-min=10.15'
+          CXXFLAGS: '-mmacosx-version-min=10.15'
+          SJMCL_MICROSOFT_CLIENT_SECRET: ${{ secrets.SJMCL_MICROSOFT_CLIENT_SECRET }}
+          SJMCL_CURSEFORGE_API_KEY: ${{ secrets.SJMCL_CURSEFORGE_API_KEY }}
+        run: npx tauri build --target x86_64-apple-darwin --bundles dmg
+
+      - name: 校验最低系统版本
+        run: |
+          APP="src-tauri/target/x86_64-apple-darwin/release/bundle/macos/SJMCL.app"
+          echo "LSMinimumSystemVersion: $(plutil -extract LSMinimumSystemVersion raw "$APP/Contents/Info.plist")"
+          otool -l "$APP/Contents/MacOS/SJMCL" | awk '/LC_BUILD_VERSION|LC_VERSION_MIN_MACOSX/{f=1} f&&/minos|version/{print;f=0}'
+          lipo -info "$APP/Contents/MacOS/SJMCL"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SJMCL-macos10.15-dmg
+          path: src-tauri/target/x86_64-apple-darwin/release/bundle/dmg/*.dmg
+          if-no-files-found: error
