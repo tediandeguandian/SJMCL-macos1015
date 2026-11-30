@@ -16,11 +16,18 @@ concurrency:
 
 jobs:
   build-macos-catalina:
-    # macos-13 是 Intel runner，能产出 x86_64 切片，配合 MACOSX_DEPLOYMENT_TARGET=10.15
-    # 才能在 Catalina 上运行（arm64 架构本身要求 macOS 11+）
-    runs-on: macos-13
+    # macos-13（Intel）已于 2025-12-04 被 GitHub 下线，这里改用 macos-14（Apple Silicon），
+    # 用 rustc 交叉编译 x86_64-apple-darwin：Apple SDK 支持双架构，产物仍是纯 Intel 切片，
+    # 配合 MACOSX_DEPLOYMENT_TARGET=10.15 才能在 Catalina 上运行。
+    runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
+
+      - name: 环境信息
+        run: |
+          uname -m
+          sw_vers
+          xcodebuild -version
 
       - uses: actions/setup-node@v4
         with:
