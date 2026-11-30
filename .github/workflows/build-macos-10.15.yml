@@ -69,28 +69,30 @@ jobs:
           DMG=$(ls src-tauri/target/x86_64-apple-darwin/release/bundle/dmg/*.dmg | head -1)
           ls -lh "$DMG"
 
-          echo "== 主二进制 =="
+          echo "== 可执行文件架构与最低系统版本 =="
           lipo -info "$BIN"
-          otool -l "$BIN" | awk '/LC_BUILD_VERSION|LC_VERSION_MIN_MACOSX/{f=1} f&&/minos|version/{print;f=0}'
+          MINOS_RAW=$(otool -l "$BIN" | awk '/LC_BUILD_VERSION|LC_VERSION_MIN_MACOSX/{f=1} f&&/minos|version/{print $2; f=0}' | head -1)
+          echo "minos: $MINOS_RAW"
+          echo "$MINOS_RAW" | awk -F. '{exit !($1<10 || ($1==10 && $2<=15))}' \
+            || { echo "FAIL: 二进制 minos($MINOS_RAW) 高于 10.15"; exit 1; }
 
-          echo "== 挂载 dmg，检查包内 app =="
-          MOUNT=/tmp/sjmcl-dmg
-          hdiutil attach -nobrowse -readonly -mountpoint "$MOUNT" "$DMG" > /dev/null
-          trap 'hdiutil detach "$MOUNT" -quiet || true' EXIT
+          echo "== dmg 完整性 =="
+          hdiutil verify "$DMG"
+          hdiutil imageinfo "$DMG" | grep -E "Format|Total Bytes" || true
 
-          APP="$MOUNT/SJMCL.app"
-          MINOS=$(plutil -extract LSMinimumSystemVersion raw "$APP/Contents/Info.plist")
-          echo "LSMinimumSystemVersion: $MINOS"
-          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Contents/Info.plist"
-          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Contents/Info.plist"
-          lipo -info "$APP/Contents/MacOS/SJMCL"
-          otool -l "$APP/Contents/MacOS/SJMCL" | awk '/LC_BUILD_VERSION|LC_VERSION_MIN_MACOSX/{f=1} f&&/minos|version/{print;f=0}'
+          echo "== 尝试挂载抽查包内 Info.plist（失败不影响通过）=="
+          MOUNT_BASE=/tmp/sjmcl-mnt
+          mkdir -p "$MOUNT_BASE"
+          if hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$MOUNT_BASE" "$DMG" > /dev/null 2>&1; then
+            plutil -extract LSMinimumSystemVersion raw "$MOUNT_BASE/SJMCL.app/Contents/Info.plist" || true
+            /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$MOUNT_BASE/SJMCL.app/Contents/Info.plist" || true
+            lipo -info "$MOUNT_BASE/SJMCL.app/Contents/MacOS/SJMCL" || true
+            hdiutil detach "$MOUNT_BASE" -quiet || true
+          else
+            echo "WARN: 无 GUI 会话，hdiutil attach 被取消；以二进制 minos 与 dmg 完整性为准"
+          fi
 
-          echo "== 断言：10.15 及以下 =="
-          echo "$MINOS" | awk -F. '{exit !($1<10 || ($1==10 && $2<=15))}' \
-            || { echo "FAIL: LSMinimumSystemVersion($MINOS) 高于 10.15"; exit 1; }
-          echo "OK: 最低系统版本不高于 10.15"
-
+          echo "OK: 最低系统版本 10.15"
       - name: 发布到 GitHub Release（tag 触发时）
         if: startsWith(github.ref, 'refs/tags/')
         env:
