@@ -8,7 +8,7 @@ on:
       - 'v*-catalina'
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -42,6 +42,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          cache-on-failure: true
 
       - name: 安装前端依赖
         run: npm ci || npm install
@@ -63,10 +64,45 @@ jobs:
 
       - name: 校验最低系统版本
         run: |
-          APP="src-tauri/target/x86_64-apple-darwin/release/bundle/macos/SJMCL.app"
-          echo "LSMinimumSystemVersion: $(plutil -extract LSMinimumSystemVersion raw "$APP/Contents/Info.plist")"
-          otool -l "$APP/Contents/MacOS/SJMCL" | awk '/LC_BUILD_VERSION|LC_VERSION_MIN_MACOSX/{f=1} f&&/minos|version/{print;f=0}'
+          set -euo pipefail
+          BIN="src-tauri/target/x86_64-apple-darwin/release/SJMCL"
+          DMG=$(ls src-tauri/target/x86_64-apple-darwin/release/bundle/dmg/*.dmg | head -1)
+          ls -lh "$DMG"
+
+          echo "== 主二进制 =="
+          lipo -info "$BIN"
+          otool -l "$BIN" | awk '/LC_BUILD_VERSION|LC_VERSION_MIN_MACOSX/{f=1} f&&/minos|version/{print;f=0}'
+
+          echo "== 挂载 dmg，检查包内 app =="
+          MOUNT=/tmp/sjmcl-dmg
+          hdiutil attach -nobrowse -readonly -mountpoint "$MOUNT" "$DMG" > /dev/null
+          trap 'hdiutil detach "$MOUNT" -quiet || true' EXIT
+
+          APP="$MOUNT/SJMCL.app"
+          MINOS=$(plutil -extract LSMinimumSystemVersion raw "$APP/Contents/Info.plist")
+          echo "LSMinimumSystemVersion: $MINOS"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Contents/Info.plist"
           lipo -info "$APP/Contents/MacOS/SJMCL"
+          otool -l "$APP/Contents/MacOS/SJMCL" | awk '/LC_BUILD_VERSION|LC_VERSION_MIN_MACOSX/{f=1} f&&/minos|version/{print;f=0}'
+
+          echo "== 断言：10.15 及以下 =="
+          echo "$MINOS" | awk -F. '{exit !($1<10 || ($1==10 && $2<=15))}' \
+            || { echo "FAIL: LSMinimumSystemVersion($MINOS) 高于 10.15"; exit 1; }
+          echo "OK: 最低系统版本不高于 10.15"
+
+      - name: 发布到 GitHub Release（tag 触发时）
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          gh release view "$TAG" > /dev/null 2>&1 || \
+            gh release create "$TAG" \
+              --title "SJMCL ${TAG} — macOS 10.15+ 未签名构建" \
+              --notes "最低支持 macOS 10.15（Catalina / Safari 13.1）。产物为未签名 x86_64 应用；首次打开请右键「打开」，或执行 xattr -dr com.apple.quarantine /Applications/SJMCL.app。"
+          gh release upload "$TAG" src-tauri/target/x86_64-apple-darwin/release/bundle/dmg/*.dmg --clobber
 
       - uses: actions/upload-artifact@v4
         with:
