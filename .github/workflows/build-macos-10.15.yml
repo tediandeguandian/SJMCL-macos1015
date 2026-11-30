@@ -16,10 +16,11 @@ concurrency:
 
 jobs:
   build-macos-catalina:
-    # macos-13（Intel）已于 2025-12-04 被 GitHub 下线，这里改用 macos-14（Apple Silicon），
-    # 用 rustc 交叉编译 x86_64-apple-darwin：Apple SDK 支持双架构，产物仍是纯 Intel 切片，
+    # macos-13（Intel）已于 2025-12-04 下线；macos-14/15 是 arm64，免费账号上不可用
+    # （会报 "configuration ... is not supported"）。GitHub 为 Intel 架构保留了
+    # macos-15-intel（标准 runner，支持到 2027 秋），用它原生编译 x86_64 切片，
     # 配合 MACOSX_DEPLOYMENT_TARGET=10.15 才能在 Catalina 上运行。
-    runs-on: macos-14
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
 
